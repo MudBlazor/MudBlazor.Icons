@@ -5,24 +5,49 @@ on:
     tags:
       - '[0-9]*.[0-9]*.[0-9]*'
       - '[0-9]*.[0-9]*.[0-9]*-*'
+  # Tags pushed with GITHUB_TOKEN don't trigger the push event, so automation calls this directly.
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+    secrets:
+      NUGET_USERNAME:
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing tag to publish
+        required: true
+        type: string
+
+permissions: {}
 
 env:
   NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
-
-permissions:
-  contents: read
-  packages: write
-  id-token: write
 
 jobs:
   publish:
     name: publish
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     env:
-      VERSION: ${{ github.ref_name }}
+      VERSION: ${{ inputs.version || github.ref_name }}
     steps:
+      - name: Validate SemVer tag
+        shell: bash
+        run: |
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Tag '${VERSION}' is not a valid SemVer value."
+            exit 1
+          fi
       - uses: actions/checkout@v7
         with:
+          ref: refs/tags/${{ env.VERSION }}
           fetch-depth: 0
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v6
@@ -33,13 +58,6 @@ jobs:
         with:
           key: ${{ github.repository }}-nuget-${{ hashFiles('**/*.csproj') }}
           path: ${{ env.NUGET_PACKAGES }}
-      - name: Validate SemVer tag
-        shell: bash
-        run: |
-          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Tag '${VERSION}' is not a valid SemVer value."
-            exit 1
-          fi
       - name: Restore
         run: |
           dotnet restore src/GoogleMaterialDesignIconsGenerator/GoogleMaterialDesignIconsGenerator.csproj
@@ -53,17 +71,21 @@ jobs:
       - name: Pack
         run: |
           mkdir -p artifacts/packages
-          dotnet pack src/MudBlazor.FontIcons.MaterialIcons/MudBlazor.FontIcons.MaterialIcons.csproj --configuration Release --no-build --output artifacts/packages -p:Version=${VERSION}
-          dotnet pack src/MudBlazor.FontIcons.MaterialSymbols/MudBlazor.FontIcons.MaterialSymbols.csproj --configuration Release --no-build --output artifacts/packages -p:Version=${VERSION}
+          dotnet pack src/MudBlazor.FontIcons.MaterialIcons/MudBlazor.FontIcons.MaterialIcons.csproj --configuration Release --no-build --output artifacts/packages -p:Version="${VERSION}"
+          dotnet pack src/MudBlazor.FontIcons.MaterialSymbols/MudBlazor.FontIcons.MaterialSymbols.csproj --configuration Release --no-build --output artifacts/packages -p:Version="${VERSION}"
       - name: NuGet login
         uses: NuGet/login@v1
         id: login
         with:
           user: ${{ secrets.NUGET_USERNAME }}
       - name: NuGet push
-        run: dotnet nuget push "artifacts/packages/*.nupkg" --api-key ${{steps.login.outputs.NUGET_API_KEY}} --source https://api.nuget.org/v3/index.json --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push "artifacts/packages/*.nupkg" --api-key "${NUGET_API_KEY}" --source "https://api.nuget.org/v3/index.json" --skip-duplicate
       - name: Push to GitHub Packages
-        run: dotnet nuget push "artifacts/packages/*.nupkg" --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" --api-key "${{ secrets.GITHUB_TOKEN }}" --skip-duplicate
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: dotnet nuget push "artifacts/packages/*.nupkg" --source "https://nuget.pkg.github.com/${GITHUB_REPOSITORY_OWNER}/index.json" --api-key "${GITHUB_TOKEN}" --skip-duplicate
       - name: Publish packages artifact
         uses: actions/upload-artifact@v7
         with:
