@@ -13,16 +13,21 @@ public static class Program
 
         var codeGenerator = new CodeGenerationService();
         using var client = new IconHttpClientService();
-        var metadata = await client.ParseIconsAsync().ConfigureAwait(false);
-        var filteredIcons = Utility.IconFilter.FilterByFamily(metadata, iconType);
-        var groupedIcons = Utility.IconFilter.GroupIconsByFamilies(filteredIcons, iconType);
         var outputFolder = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, $"../../../../MudBlazor.FontIcons.{iconType.GetDescription()}"));
-
-        codeGenerator.GenerateCsFilesUsingRoslyn(iconType, groupedIcons, folder: outputFolder);
 
         if (iconType == IconType.MaterialSymbols)
         {
-            await client.DownloadMaterialSymbolsFontsAsync(Path.Combine(outputFolder, "wwwroot", "font")).ConfigureAwait(false);
+            var commitSha = await client.ResolveMaterialSymbolsCommitAsync().ConfigureAwait(false);
+            var groupedIcons = await client.FetchMaterialSymbolsIconsAsync(commitSha).ConfigureAwait(false);
+            codeGenerator.GenerateCsFilesUsingRoslyn(iconType, groupedIcons, folder: outputFolder);
+            await client.DownloadMaterialSymbolsFontsAsync(Path.Combine(outputFolder, "wwwroot", "font"), commitSha).ConfigureAwait(false);
+        }
+        else
+        {
+            var metadata = await client.ParseIconsAsync().ConfigureAwait(false);
+            var filteredIcons = Utility.IconFilter.FilterByFamily(metadata, iconType);
+            var groupedIcons = Utility.IconFilter.GroupIconsByFamilies(filteredIcons, iconType);
+            codeGenerator.GenerateCsFilesUsingRoslyn(iconType, groupedIcons, folder: outputFolder);
         }
     }
 
